@@ -151,9 +151,22 @@ async function applySociopathModes(result, fen, moves, verifierEngine, opts = {}
   const opp = mover === 'w' ? 'b' : 'w';
   const log = (msg) => { if (onLog) onLog(msg); };
 
-  // ---- MODE 1: Optional Opening Bongcloud (move 2: Ke2/Kd2 or Ke7/Kd7) ----
-  if (bongcloud && (state.ply === 2 || state.ply === 3 || moveArr.length === 2 || moveArr.length === 3)) {
-    const bongTargets = mover === 'w' ? ['e1e2', 'e1d2'] : ['e8e7', 'e8d7'];
+  // ---- MODE 1: Optional Opening Bongcloud (move 1 setup 1. e4/e5 -> move 2 Ke2/Ke7) ----
+  if (bongcloud && (state.ply === 0 || state.ply === 1)) {
+    const setupTargets = mover === 'w' ? ['e2e4', 'e2e3'] : ['e7e5', 'e7e6'];
+    for (const sUci of setupTargets) {
+      if (isLegalMoveOnState(state, sUci)) {
+        const sc = { type: 'cp', value: mover === 'w' ? 20 : -20 };
+        log(`[sociopath] Bongcloud Setup (${sUci})`);
+        return promoteChoice(result, sUci, sc, sUci, maxReturnLines, {
+          sociopathMode: 'bongcloud',
+          sociopathLabel: 'Bongcloud Setup',
+        });
+      }
+    }
+  }
+  if (bongcloud && (state.ply === 2 || state.ply === 3)) {
+    const bongTargets = mover === 'w' ? ['e1e2', 'e1d2', 'e1f2'] : ['e8e7', 'e8d7', 'e8f7'];
     for (const bUci of bongTargets) {
       if (isLegalMoveOnState(state, bUci)) {
         const sc = { type: 'cp', value: -120 };
