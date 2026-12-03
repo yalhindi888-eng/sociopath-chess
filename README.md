@@ -3,11 +3,11 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 [![Protocol: UCI](https://img.shields.io/badge/protocol-UCI-orange.svg)](#uci-options)
-[![Challenge on Lichess](https://img.shields.io/badge/Lichess%20BOT-Challenge%20Now-purple.svg)](https://lichess.org/@/znajajsj8282)
+[![Challenge on Lichess](https://img.shields.io/badge/Lichess%20BOT-Challenge%20Now-purple.svg)](https://lichess.org/@/SociopathChess)
 
 > **What if a 3400+ Elo aggressive MCTS chess engine knew it was playing a human—and asked Stockfish to verify every single act of psychological warfare?**
 
-⚔️ **[Challenge the Live Lichess BOT (`@znajajsj8282`)](https://lichess.org/@/znajajsj8282)** — accepts Bullet, Blitz, Rapid & Classical challenges and talks trash in chat whenever it underpromotes to a Knight or sacrifices a piece!
+⚔️ **[Challenge the Live Lichess BOT (`@SociopathChess`)](https://lichess.org/@/SociopathChess)** — accepts Bullet, Blitz, Rapid & Classical challenges and talks trash in chat whenever it underpromotes to a Knight or sacrifices a piece!
 
 **Sociopath Chess** is a zero-dependency UCI meta-engine that wraps **[Jackal 2.0 MCTS](https://github.com/TomaszJaworski777/Jackal)** (or *any* UCI engine—Stockfish, Patricia, Leela) and pairs it with a **[Stockfish](https://github.com/official-stockfish/Stockfish)** verifier.
 
