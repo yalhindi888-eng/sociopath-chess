@@ -143,18 +143,33 @@ async function initEngines() {
   console.log(`[engine] Primary=${primaryEngine.idName} | Verifier=${verifierEngine.idName}`);
 }
 
-async function apiReq(method, endpoint, body = null, contentType = null) {
+async function apiReq(method, endpoint, body = null, contentType = null, timeoutMs = 8000) {
   const headers = { Authorization: `Bearer ${TOKEN}` };
   if (contentType) headers['Content-Type'] = contentType;
-  const res = await fetch(`${BASE_URL}${endpoint}`, {
-    method,
-    headers,
-    body,
-  });
+  const opts = { method, headers, body };
+  if (timeoutMs > 0 && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+    opts.signal = AbortSignal.timeout(timeoutMs);
+  }
+  const res = await fetch(`${BASE_URL}${endpoint}`, opts);
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
   return { ok: res.ok, status: res.status, text, json };
+}
+
+async function postMoveWithRetry(gameId, uci) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const resp = await apiReq('POST', `/api/bot/game/${gameId}/move/${uci}`, null, null, 4500);
+      if (resp.ok || resp.status === 400) return resp; // 400 = game already ended / illegal, no retry
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 250 * attempt));
+    } catch (err) {
+      console.error(`[game ${gameId}] move ${uci} attempt ${attempt} failed: ${err.message}`);
+      if (attempt === 3) return { ok: false, status: 0, text: err.message };
+      await new Promise((r) => setTimeout(r, 250 * attempt));
+    }
+  }
+  return { ok: false, status: 0, text: 'retries exhausted' };
 }
 
 async function sendChat(gameId, text, room = 'player') {
@@ -199,11 +214,11 @@ async function streamNdjson(endpoint, onEvent) {
 function chooseMoveTimeMs(myTimeMs, myIncMs, ply) {
   if (!Number.isFinite(myTimeMs) || myTimeMs <= 0) return 500;
   const inc = Number.isFinite(myIncMs) ? myIncMs : 0;
-  if (myTimeMs < 3000) return Math.max(80, Math.floor(myTimeMs * 0.08));
-  if (myTimeMs < 10000) return Math.max(150, Math.floor(myTimeMs / 28 + inc * 0.4));
-  const movesLeft = ply < 20 ? 32 : (ply < 60 ? 26 : 20);
-  const target = Math.floor(myTimeMs / movesLeft + inc * 0.65);
-  return Math.max(250, Math.min(2800, target));
+  if (myTimeMs < 3000) return Math.max(60, Math.floor(myTimeMs * 0.07));
+  if (myTimeMs < 10000) return Math.max(120, Math.floor(myTimeMs / 30 + inc * 0.35));
+  const movesLeft = ply < 20 ? 36 : (ply < 60 ? 30 : 24);
+  const target = Math.floor(myTimeMs / movesLeft + inc * 0.55);
+  return Math.max(200, Math.min(1800, target));
 }
 
 async function computeMove(fen, moves, myTimeMs, myIncMs) {
@@ -270,13 +285,16 @@ async function playGame(gameId) {
     try {
       const myTime = myColor === 'w' ? st.wtime : st.btime;
       const myInc = myColor === 'w' ? st.winc : st.binc;
+      const t0 = Date.now();
       const res = await computeMove(normFen, moves, myTime, myInc);
       const best = res && res.bestmove;
       if (!best || best === '(none)') return;
 
-      const mvResp = await apiReq('POST', `/api/bot/game/${gameId}/move/${best}`);
+      const mvResp = await postMoveWithRetry(gameId, best);
+      const elapsed = Date.now() - t0;
+      const ts = new Date().toTimeString().slice(0, 8);
       console.log(
-        `[game ${gameId}] ply=${moves.length + 1} move=${best} eval=${formatScore(res.score)}` +
+        `[${ts}] [game ${gameId}] ply=${moves.length + 1} move=${best} (${elapsed}ms, clk=${Math.round((myTime || 0) / 1000)}s) eval=${formatScore(res.score)}` +
         `${res.sociopathMode ? ` [${res.sociopathMode}]` : ''} ok=${mvResp.ok}`
       );
 

@@ -175,8 +175,9 @@ class UciEngine {
 
   /**
    * Run a UCI search on position (fen + moves) and return structured MultiPV result.
+   * Includes a hard watchdog that sends `stop` if the engine overshoots movetime.
    */
-  async search({ fen, moves = [], goCmd = 'go movetime 500', multipv = 1, onInfo = null }) {
+  async search({ fen, moves = [], goCmd = 'go movetime 500', multipv = 1, onInfo = null, hardTimeoutMs = null }) {
     if (!this.ready) await this.start();
 
     if (this.hasOption('MultiPV')) {
@@ -188,16 +189,32 @@ class UciEngine {
     this.send(posCmd);
     await this.isReady();
 
+    let watchdogMs = hardTimeoutMs;
+    if (!watchdogMs) {
+      const mt = /movetime\s+(\d+)/.exec(goCmd);
+      if (mt) watchdogMs = parseInt(mt[1], 10) + 1800;
+    }
+
     return new Promise((resolve, reject) => {
+      let timer = null;
+      const cleanup = () => { if (timer) { clearTimeout(timer); timer = null; } };
       this._search = {
         linesMap: new Map(),
         maxDepth: 0,
         nodes: 0,
         nps: 0,
         onInfo,
-        resolve,
-        reject,
+        resolve: (val) => { cleanup(); resolve(val); },
+        reject: (err) => { cleanup(); reject(err); },
       };
+      if (watchdogMs && watchdogMs > 0) {
+        timer = setTimeout(() => {
+          if (this._search) {
+            this.stop();
+          }
+        }, watchdogMs);
+        if (timer.unref) timer.unref();
+      }
       this.send(goCmd);
     });
   }
