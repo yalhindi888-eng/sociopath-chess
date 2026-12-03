@@ -51,7 +51,7 @@ function applyAntiTheory(result, fen, moves, opts = {}) {
   if (!result || !Array.isArray(result.lines) || result.lines.length < 2) return result;
   const moveArr = moves || [];
   const state = parseBoardState(fen === 'startpos' ? START_FEN : fen, moveArr);
-  if (!state || state.ply > 12) {
+  if (!state || state.ply > 12 || (state.pieceCount || 0) < 28) {
     result.lines = result.lines.slice(0, Math.max(1, maxReturnLines));
     return result;
   }
@@ -151,8 +151,13 @@ async function applySociopathModes(result, fen, moves, verifierEngine, opts = {}
   const opp = mover === 'w' ? 'b' : 'w';
   const log = (msg) => { if (onLog) onLog(msg); };
 
-  // ---- MODE 1: Optional Opening Bongcloud (move 1 setup 1. e4/e5 -> move 2 Ke2/Ke7) ----
-  if (bongcloud && (state.ply === 0 || state.ply === 1)) {
+  // ---- MODE 1: Optional Opening Bongcloud (only in real openings: pieceCount >= 30 + King on e1/e8!) ----
+  const homeR = mover === 'w' ? 0 : 7;
+  const pawnR = mover === 'w' ? 1 : 6;
+  const ownKing = mover === 'w' ? 'K' : 'k';
+  const ownPawn = mover === 'w' ? 'P' : 'p';
+  const isOpeningBongcloudPos = (state.pieceCount || 0) >= 30 && state.board[homeR][4] === ownKing;
+  if (bongcloud && isOpeningBongcloudPos && (state.ply === 0 || state.ply === 1) && state.board[pawnR][4] === ownPawn) {
     const setupTargets = mover === 'w' ? ['e2e4', 'e2e3'] : ['e7e5', 'e7e6'];
     for (const sUci of setupTargets) {
       if (isLegalMoveOnState(state, sUci)) {
@@ -165,7 +170,7 @@ async function applySociopathModes(result, fen, moves, verifierEngine, opts = {}
       }
     }
   }
-  if (bongcloud && (state.ply === 2 || state.ply === 3)) {
+  if (bongcloud && isOpeningBongcloudPos && (state.ply === 2 || state.ply === 3)) {
     const bongTargets = mover === 'w' ? ['e1e2', 'e1d2', 'e1f2'] : ['e8e7', 'e8d7', 'e8f7'];
     for (const bUci of bongTargets) {
       if (isLegalMoveOnState(state, bUci)) {
