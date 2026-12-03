@@ -47,6 +47,13 @@ const SOCIOPATH = process.env.SOCIOPATH !== 'false';
 const BONGCLOUD = process.env.BONGCLOUD === 'true';
 const VERIFY_MOVETIME = Math.max(25, parseInt(process.env.VERIFY_MOVETIME || '90', 10) || 90);
 const MIN_WIN_CP = Math.max(250, parseInt(process.env.MIN_WIN_CP || '550', 10) || 550);
+const AUTO_MATCH_BOTS = process.env.AUTO_MATCH_BOTS === 'true';
+const MATCH_INTERVAL_MS = Math.max(20, parseInt(process.env.MATCH_INTERVAL_SEC || '45', 10) || 45) * 1000;
+const MATCH_CLOCK_LIMIT = Math.max(60, parseInt(process.env.MATCH_CLOCK_LIMIT || '180', 10) || 180);
+const MATCH_CLOCK_INC = Math.max(0, parseInt(process.env.MATCH_CLOCK_INCREMENT || '2', 10) || 2);
+const MATCH_RATED = process.env.MATCH_RATED !== 'false';
+const MATCH_MIN_RATING = parseInt(process.env.MATCH_MIN_RATING || '1400', 10) || 1400;
+const MATCH_MAX_RATING = parseInt(process.env.MATCH_MAX_RATING || '2600', 10) || 2600;
 
 const CHAT_QUIPS = {
   anti_theory: [
@@ -98,6 +105,9 @@ let verifierEngine = null;
 let openingBook = null;
 let engineLock = Promise.resolve();
 const activeGames = new Set();
+const recentMatchedBots = new Map(); // botId -> timestamp
+let pendingOutgoingChallengeId = null;
+let matchBackoffUntil = 0;
 
 function withEngineLock(fn) {
   const next = engineLock.then(fn, fn);
@@ -344,6 +354,105 @@ async function handleChallenge(ch) {
   console.log(`[challenge ${ch.id}] Accepted ${ch.speed} (${variantKey}) from ${ch.challenger?.name || 'unknown'} ok=${acc.ok}`);
 }
 
+function speedFromClock(limitSec, incSec) {
+  const est = limitSec + incSec * 40;
+  if (est < 180) return 'bullet';
+  if (est < 480) return 'blitz';
+  if (est < 1500) return 'rapid';
+  return 'classical';
+}
+
+async function fetchOnlineBots(limit = 60) {
+  const res = await fetch(`${BASE_URL}/api/bot/online?nb=${limit}`, {
+    headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/x-ndjson' },
+  });
+  if (!res.ok) return [];
+  const text = await res.text();
+  const bots = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try { bots.push(JSON.parse(trimmed)); } catch {}
+  }
+  return bots;
+}
+
+async function tryMatchmakeBot() {
+  if (!AUTO_MATCH_BOTS) return;
+  if (Date.now() < matchBackoffUntil) return;
+  if (activeGames.size > 0 || pendingOutgoingChallengeId) return;
+
+  try {
+    const bots = await fetchOnlineBots(60);
+    const speed = speedFromClock(MATCH_CLOCK_LIMIT, MATCH_CLOCK_INC);
+    const now = Date.now();
+    const cooldownMs = 20 * 60 * 1000; // Don't re-challenge the same bot within 20 min
+
+    const eligible = bots.filter((b) => {
+      if (!b || !b.id) return false;
+      const id = b.id.toLowerCase();
+      if (id === botUserId) return false;
+      if (b.disabled || b.tosViolation) return false;
+      const lastTried = recentMatchedBots.get(id) || 0;
+      if (now - lastTried < cooldownMs) return false;
+      const perf = b.perfs && b.perfs[speed];
+      const rating = perf && Number.isFinite(perf.rating) ? perf.rating : 1800;
+      return rating >= MATCH_MIN_RATING && rating <= MATCH_MAX_RATING;
+    });
+
+    if (eligible.length === 0) {
+      // Clear expired cooldowns and relax slightly next cycle
+      console.log(`[matchmaker] No eligible ${speed} bots (${MATCH_MIN_RATING}-${MATCH_MAX_RATING}) online right now`);
+      return;
+    }
+
+    const target = eligible[Math.floor(Math.random() * eligible.length)];
+    const targetId = target.id.toLowerCase();
+    recentMatchedBots.set(targetId, now);
+
+    const body = new URLSearchParams({
+      rated: MATCH_RATED ? 'true' : 'false',
+      'clock.limit': String(MATCH_CLOCK_LIMIT),
+      'clock.increment': String(MATCH_CLOCK_INC),
+      variant: 'standard',
+    }).toString();
+
+    const resp = await apiReq('POST', `/api/challenge/${target.username}`, body, 'application/x-www-form-urlencoded');
+    if (resp.status === 429) {
+      console.log('[matchmaker] Rate limited (429) — backing off 5 minutes');
+      matchBackoffUntil = Date.now() + 5 * 60 * 1000;
+      return;
+    }
+    if (!resp.ok) {
+      const errMsg = (resp.json && resp.json.error) || resp.text || `HTTP ${resp.status}`;
+      console.log(`[matchmaker] Challenge to ${target.username} rejected: ${errMsg}`);
+      if (/limit|max|quota|day/i.test(errMsg)) {
+        console.log('[matchmaker] Daily bot-vs-bot limit reached — backing off 30 minutes');
+        matchBackoffUntil = Date.now() + 30 * 60 * 1000;
+      }
+      return;
+    }
+
+    const chId = resp.json && resp.json.challenge && resp.json.challenge.id;
+    const perf = target.perfs && target.perfs[speed];
+    const rStr = perf && perf.rating ? perf.rating : '?';
+    console.log(`[matchmaker] Challenged BOT ${target.username} (${speed} ${rStr}) — ${MATCH_CLOCK_LIMIT / 60}+${MATCH_CLOCK_INC} ${MATCH_RATED ? 'rated' : 'casual'} (id=${chId || '?'})`);
+
+    if (chId) {
+      pendingOutgoingChallengeId = chId;
+      setTimeout(async () => {
+        if (pendingOutgoingChallengeId === chId) {
+          pendingOutgoingChallengeId = null;
+          await apiReq('POST', `/api/challenge/${chId}/cancel`);
+          console.log(`[matchmaker] Cancelled unanswered challenge ${chId} to ${target.username}`);
+        }
+      }, 22000).unref();
+    }
+  } catch (err) {
+    console.error('[matchmaker] error:', err.message);
+  }
+}
+
 async function main() {
   const acct = await apiReq('GET', '/api/account');
   if (!acct.ok || !acct.json || !acct.json.id) {
@@ -359,12 +468,24 @@ async function main() {
   await initEngines();
   console.log(`[lichess] Online as BOT ${acct.json.username} (${acct.json.url}) — waiting for challenges...`);
 
+  if (AUTO_MATCH_BOTS) {
+    console.log(`[matchmaker] Enabled: challenging online bots (${MATCH_MIN_RATING}-${MATCH_MAX_RATING} Elo, ${MATCH_CLOCK_LIMIT / 60}+${MATCH_CLOCK_INC} ${MATCH_RATED ? 'rated' : 'casual'}) every ${Math.round(MATCH_INTERVAL_MS / 1000)}s when idle`);
+    setTimeout(() => tryMatchmakeBot(), 4000).unref();
+    setInterval(() => tryMatchmakeBot(), MATCH_INTERVAL_MS).unref();
+  }
+
   while (true) {
     try {
       await streamNdjson('/api/stream/event', async (ev) => {
         if (ev.type === 'challenge') {
           await handleChallenge(ev.challenge);
+        } else if (ev.type === 'challengeDeclined' || ev.type === 'challengeCanceled') {
+          if (ev.challenge && ev.challenge.id && ev.challenge.id === pendingOutgoingChallengeId) {
+            pendingOutgoingChallengeId = null;
+            console.log(`[matchmaker] Outgoing challenge ${ev.challenge.id} ${ev.type} (${ev.challenge.declineReason || 'declined'})`);
+          }
         } else if (ev.type === 'gameStart' && ev.game && ev.game.id) {
+          if (pendingOutgoingChallengeId === ev.game.id) pendingOutgoingChallengeId = null;
           playGame(ev.game.id);
         }
       });
