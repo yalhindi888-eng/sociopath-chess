@@ -1,0 +1,29 @@
+{
+  "name": "sociopath-chess",
+  "version": "1.0.0",
+  "description": "Stockfish-verified disrespectful UCI chess meta-engine (wraps Jackal 2.0 MCTS or any UCI engine). Underpromotes to Knights, sacrifices Queens, locks opponents in Zugzwang Cages, and delivers Flex Checkmates — without ever blundering a won game.",
+  "main": "src/sociopath.js",
+  "bin": {
+    "sociopath-chess": "./bin/sociopath-uci.js"
+  },
+  "scripts": {
+    "start": "node bin/sociopath-uci.js",
+    "test": "node test/test.js"
+  },
+  "keywords": [
+    "chess",
+    "chess-engine",
+    "uci-engine",
+    "lichess-bot",
+    "stockfish",
+    "jackal",
+    "mcts",
+    "chess-bot",
+    "anti-human",
+    "underpromotion"
+  ],
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

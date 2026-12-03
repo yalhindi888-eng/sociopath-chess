@@ -1,0 +1,45 @@
+# Example lichess-bot configuration for Sociopath Chess
+# Drop this into https://github.com/lichess-bot-devs/lichess-bot
+
+token: "YOUR_LICHESS_BOT_API_TOKEN"
+url: "https://lichess.org/"
+
+engine:
+  dir: "/path/to/sociopath-chess/bin"
+  name: "sociopath-uci.js"
+  interpreter: "node"
+  protocol: "uci"
+  ponder: false
+  polyglot:
+    enabled: false
+  uci_options:
+    PrimaryEngine: "/path/to/jackal"        # Or "/path/to/stockfish" if running Stockfish-only
+    VerifierEngine: "/path/to/stockfish"    # Stockfish verifies every disrespect move is 100% winning
+    BookPath: ""                            # Optional Polyglot .bin book to actively DODGE in Anti-Theory mode
+    Threads: 4
+    Hash: 256
+    AntiHuman: true
+    AntiTheory: true
+    Sociopath: true
+    Bongcloud: false                        # Set true for 2. Ke2 / 2... Ke7 opening disrespect
+    VerifyMoveTime: 100
+    MinWinCp: 550
+
+challenge:
+  concurrency: 1
+  sort_by: "best"
+  accept_bot: true
+  only_bot: false
+  max_increment: 60
+  min_increment: 0
+  max_base: 1800
+  min_base: 60
+  variants:
+    - standard
+  time_controls:
+    - blitz
+    - rapid
+    - classical
+  modes:
+    - casual
+    - rated
